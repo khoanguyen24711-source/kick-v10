@@ -1,0 +1,108 @@
+#include <LovyanGFX.hpp>
+#include <IRremoteESP8266.h>
+#include <IRrecv.h>
+#include <IRsend.h>
+#include <IRutils.h>
+
+const uint16_t kRecvPin = 32; 
+const uint16_t kSendPin = 35; 
+
+IRrecv irrecv(kRecvPin);
+IRsend irsend(kSendPin);
+decode_results results;
+uint64_t saved_code = 0;
+
+class LGFX : public lgfx::LGFX_Device {
+  lgfx::Panel_ST7796 _p; lgfx::Bus_SPI _b; lgfx::Light_PWM _l; lgfx::Touch_XPT2046 _t;
+public:
+  LGFX() {
+    { auto c = _b.config(); c.spi_host = HSPI_HOST; c.pin_sclk = 14; c.pin_mosi = 13; c.pin_miso = 12; c.pin_dc = 2; _b.config(c); _p.setBus(&_b); }
+    { auto c = _p.config(); c.pin_cs = 15; c.pin_rst = 4; c.panel_width = 320; c.panel_height = 480; _p.config(c); }
+    { auto c = _l.config(); c.pin_bl = 27; _l.config(c); _p.setLight(&_l); }
+    { auto c = _t.config(); c.pin_cs = 33; c.spi_host = HSPI_HOST; c.bus_shared = true; c.freq = 1000000; _t.config(c); _p.setTouch(&_t); }
+    setPanel(&_p);
+  }
+};
+LGFX lcd;
+
+void drawBlobman(int x, int y, const char* mood, const char* msg) {
+  lcd.fillRect(x, y, 100, 100, TFT_BLACK);
+  lcd.drawRect(x, y, 100, 100, TFT_WHITE);
+  lcd.setTextSize(2);
+  lcd.setTextColor(TFT_WHITE);
+  if (strcmp(mood, "READY") == 0) { lcd.setCursor(x + 30, y + 30); lcd.print("^ ^"); lcd.setCursor(x + 45, y + 60); lcd.print("u"); }
+  else if (strcmp(mood, "SCAN") == 0) { lcd.setCursor(x + 30, y + 30); lcd.print("O O"); lcd.setCursor(x + 45, y + 60); lcd.print("u"); }
+  else if (strcmp(mood, "SEND") == 0) { lcd.setCursor(x + 30, y + 30); lcd.print("> <"); lcd.fillRect(x + 35, y + 65, 30, 4, TFT_WHITE); }
+  lcd.fillRect(0, 210, 320, 40, TFT_BLACK);
+  lcd.setCursor(20, 220);
+  lcd.printf("bro: %s", msg);
+}
+
+void drawMainUI() {
+  lcd.fillScreen(TFT_BLACK);
+  lcd.drawFastHLine(0, 45, 320, TFT_WHITE);
+  lcd.setTextSize(2);
+  lcd.setTextColor(TFT_WHITE);
+  lcd.setCursor(10, 15);
+  lcd.print("[ MASTER COMMAND V3 ]");
+  drawBlobman(110, 80, "READY", "Waiting for command...");
+  lcd.fillRect(10, 300, 140, 50, TFT_DARKGREEN);
+  lcd.setCursor(25, 315); lcd.print("[1] SCAN");
+  lcd.fillRect(170, 300, 140, 50, TFT_PURPLE);
+  lcd.setCursor(185, 315); lcd.print("[2] WRITE");
+  lcd.fillRect(10, 400, 140, 60, TFT_RED);
+  lcd.setCursor(35, 420); lcd.print("KICK ALL");
+  lcd.fillRect(170, 400, 140, 60, TFT_BLUE);
+  lcd.setCursor(185, 420); lcd.print("TELEPORT");
+}
+
+void setup() {
+  Serial.begin(115200);
+  irrecv.enableIRIn();
+  irsend.begin();
+  lcd.init();
+  lcd.setRotation(0);
+  lcd.setBrightness(255);
+  lcd.calibrateTouch(NULL, TFT_WHITE, TFT_BLACK, 20);
+  drawMainUI();
+}
+
+void loop() {
+  uint16_t tx, ty;
+  if (lcd.getTouch(&tx, &ty)) {
+    if (ty > 300 && ty < 350) {
+      if (tx < 160) {
+        drawBlobman(110, 80, "SCAN", "reading... show me!");
+        unsigned long startTime = millis();
+        bool found = false;
+        while (millis() - startTime < 8000) {
+          if (irrecv.decode(&results)) {
+            saved_code = results.value;
+            drawBlobman(110, 80, "READY", "GOT IT!!! SAVE OK");
+            delay(2000);
+            irrecv.resume();
+            found = true;
+            break;
+          }
+        }
+        if (!found) drawBlobman(110, 80, "READY", "TIME OUT...");
+        delay(1000);
+        drawMainUI();
+      } else {
+        if (saved_code != 0) {
+          drawBlobman(110, 80, "SEND", "IR BEAM ACTIVE!");
+          irsend.sendNEC(saved_code, 32); 
+          delay(1500);
+        } else {
+          drawBlobman(110, 80, "SCAN", "NO DATA! SCAN FIRST");
+          delay(1500);
+        }
+        drawMainUI();
+      }
+    } else if (ty > 400) {
+       drawBlobman(110, 80, "SEND", tx < 160 ? "KICKING NOW!" : "WARP!!!");
+       delay(1000);
+       drawMainUI();
+    }
+  }
+}
